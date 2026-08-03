@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sci-Fi Workflow Playground - Mermaid.js</title>
+    <!-- Include Mermaid.js library from a CDN -->
+    <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+    <style>
+        /* Global Styles - Sci-Fi Black & White Minimalist */
+        :root {
+            --bg-color: #1a1a1a;
+            --text-color: #e0e0e0;
+            --primary-accent: #00e676; /* A subtle green for sci-fi feel, can be changed to pure white/grey */
+            --border-color: #333;
+            --container-bg: #2a2a2a;
+            --font-mono: 'Fira Code', 'Cascadia Code', 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, Courier, monospace;
+            --font-sans: 'Inter', 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
+        }
+
+        body {
+            font-family: var(--font-sans);
+            margin: 0;
+            padding: 0;
+            background-color: var(--bg-color);
+            color: var(--text-color);
+            display: flex;
+            flex-direction: column;
+            min-height: 100vh;
+            overflow-x: hidden; /* Prevent horizontal scroll from potential diagram overflow */
+        }
+
+        h1, h2, h3 {
+            font-family: var(--font-mono);
+            color: var(--primary-accent);
+            text-align: center;
+            text-shadow: 0 0 5px rgba(0, 230, 118, 0.3); /* Subtle glow */
+            margin-bottom: 20px;
+        }
+
+        header {
+            background-color: var(--container-bg);
+            padding: 20px;
+            border-bottom: 1px solid var(--border-color);
+            box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
+        }
+
+        .container {
+            flex-grow: 1;
+            max-width: 1400px; /* Increased max-width for horizontal layout */
+            margin: 30px auto;
+            padding: 20px;
+            background-color: var(--container-bg);
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            box-shadow: 0 0 20px rgba(0, 0, 0, 0.4);
+            display: flex; /* Changed to flex */
+            flex-direction: row; /* Horizontal alignment */
+            flex-wrap: wrap; /* Allow wrapping on smaller screens */
+            gap: 20px; /* Space between sections */
+        }
+
+        .section-title {
+            font-family: var(--font-mono);
+            color: var(--text-color);
+            border-bottom: 1px dashed var(--border-color);
+            padding-bottom: 10px;
+            margin-bottom: 20px;
+            font-size: 1.2em;
+            width: 100%; /* Ensure title spans full width */
+        }
+
+        /* New styles for horizontal layout sections */
+        .playground-section {
+            flex: 1; /* Each section takes equal available space */
+            min-width: 300px; /* Minimum width before wrapping */
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+
+        /* Mermaid Diagram Container */
+        .diagram-wrapper {
+            background-color: #000; /* Pure black background for the diagram area */
+            padding: 20px;
+            border: 1px solid var(--primary-accent); /* Accent border */
+            border-radius: 5px;
+            overflow-x: auto; /* Allows horizontal scrolling for wide diagrams */
+            box-shadow: inset 0 0 10px rgba(0, 230, 118, 0.1); /* Inner glow */
+            flex-grow: 1; /* Allows it to fill available height */
+        }
+
+        /* Styling for the Mermaid diagram itself (Mermaid themes handle most) */
+        .mermaid svg {
+            max-width: 100%;
+            height: auto;
+            display: block;
+            margin: 0 auto;
+            /* Ensure text is visible against dark background if theme doesn't fully override */
+            color: var(--text-color);
+        }
+
+        /* Optional: Input/Output areas for a true playground */
+        textarea {
+            width: calc(100% - 20px); /* Adjust for padding */
+            min-height: 250px; /* Increased height for better editing */
+            background-color: #000;
+            border: 1px solid var(--border-color);
+            color: var(--primary-accent);
+            font-family: var(--font-mono);
+            padding: 10px;
+            border-radius: 4px; /* Corrected border-radius */
+            resize: vertical;
+            box-shadow: inset 0 0 5px rgba(0, 230, 118, 0.1);
+            flex-grow: 1; /* Allows it to fill available height */
+        }
+
+        button {
+            background-color: var(--primary-accent);
+            color: var(--bg-color);
+            border: none;
+            padding: 10px 20px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-family: var(--font-mono);
+            font-weight: bold;
+            transition: background-color 0.3s ease, box-shadow 0.3s ease;
+            align-self: flex-start; /* Align button to the start of its flex container */
+        }
+
+        button:hover {
+            background-color: #00b359;
+            box-shadow: 0 0 15px rgba(0, 230, 118, 0.5);
+        }
+
+        footer {
+            text-align: center;
+            padding: 20px;
+            margin-top: 40px;
+            color: #666;
+            font-size: 0.8em;
+            border-top: 1px solid var(--border-color);
+            background-color: var(--container-bg);
+        }
+
+        /* Media query for responsiveness */
+        @media (max-width: 900px) {
+            .container {
+                flex-direction: column; /* Stack vertically on smaller screens */
+            }
+            .playground-section {
+                min-width: unset;
+                width: 100%;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <h1>// JEMY's Workflow Synthesizer //</h1>
+        <h3>[ Mermaid.js Diagramming Interface ]</h3>
+    </header>
+
+    <div class="container">
+        <!-- Input Section -->
+        <div class="playground-section">
+            <div class="section-title">Input Workflow Definition (Mermaid.js Syntax)</div>
+            <textarea id="mermaidInput" placeholder="Enter your Mermaid.js diagram code here..."></textarea>
+            <button onclick="renderDiagram()">Render Workflow</button>
+        </div>
+
+        <!-- Diagram Visualization Section -->
+        <div class="playground-section">
+            <div class="section-title">Current Workflow Visualization</div>
+            <div class="diagram-wrapper">
+                <pre class="mermaid" id="workflowDiagram">
+                </pre>
+            </div>
+        </div>
+
+    </div>
+
+    <footer>
+        <p>&copy; 2025 Jemy AI. All systems operational.</p>
+    </footer>
+
+    <script>
+        // Initialize Mermaid.js with the desired theme
+        mermaid.initialize({
+            startOnLoad: true, // Automatically scan and render diagrams with class="mermaid" on initial load
+            theme: 'dark',     // 'dark' theme provides a good base for sci-fi black & white
+            themeVariables: {
+                primaryColor: '#000000',        // Node background
+                primaryTextColor: '#e0e0e0',    // Node text color
+                lineColor: '#e0e0e0',           // Arrow/line color
+                secondaryColor: '#1a1a1a',      // Subgraph background
+                tertiaryColor: '#2a2a2a',       // Another background shade
+            },
+            securityLevel: 'loose', // Needed for some advanced features or styling
+            fontFamily: 'Roboto Mono', // Apply the monospace font to diagrams
+        });
+
+        // Function to dynamically render diagram from textarea input
+        async function renderDiagram() {
+            const mermaidCode = document.getElementById('mermaidInput').value;
+            const diagramContainer = document.getElementById('workflowDiagram');
+
+            if (mermaidCode.trim() === '') {
+                diagramContainer.innerHTML = '<p style="color: #e0e0e0; text-align: center;">Enter Mermaid.js code to render a diagram.</p>';
+                return;
+            }
+
+            // Clear previous diagram
+            diagramContainer.innerHTML = '';
+
+            try {
+                // Use mermaid.render for dynamic content (v10+)
+                const { svg, bindFunctions } = await mermaid.render('dynamicDiagram', mermaidCode);
+                diagramContainer.innerHTML = svg;
+                if (bindFunctions) {
+                    bindFunctions(diagramContainer);
+                }
+            } catch (error) {
+                console.error("Mermaid rendering error:", error);
+                diagramContainer.innerHTML = `<p style="color: #ff6b6b; text-align: center;">Error rendering diagram: ${error.message}</p>`;
+            }
+        }
+
+        // Pre-fill the input with the sample diagram for convenience
+        document.addEventListener('DOMContentLoaded', () => {
+            const sampleDiagramCode = `graph TD
+    A[Initiate Brainstorming Protocol] --> B{Define Core Problem/Goal};
+    B --> C{Gather Initial DataConcepts};
+    C --> D{Generate Ideas Phase 1};
+    D --> E{Filter & Prioritize Ideas};
+    E --> F{Develop Concept Blueprints};
+    F --> G{Review & Refine Blueprints};
+    G --> H{Simulate Workflow };
+    H --> I{Finalize Workflow Design};
+    I --> J[Deployment & Monitoring];
+
+    subgraph Brainstorming
+        C --> C1[Keyword Extraction];
+        C --> C2[Analogous Systems Research];
+        D --> D1[Free Association];
+        D --> D2[SCAMPER Method];
+    end
+
+    subgraph Refinement
+        G --> G1{Peer Review};
+        G --> G2{Constraint Analysis};
+    end
+
+    style A fill:#000,stroke:#00e676,stroke-width:2px,color:#00e676;
+    style B fill:#000,stroke:#e0e0e0,stroke-width:1px,color:#e0e0e0;
+    style C fill:#000,stroke:#e0e0e0,stroke-width:1px,color:#e0e0e0;
+    style D fill:#000,stroke:#e0e0e0,stroke-width:1px,color:#e0e0e0;
+    style E fill:#000,stroke:#e0e0e0,stroke-width:1px,color:#e0e0e0;
+    style F fill:#000,stroke:#e0e0e0,stroke-width:1px,color:#e0e0e0;
+    style G fill:#000,stroke:#e0e0e0,stroke-width:1px,color:#e0e0e0;
+    style H fill:#000,stroke:#e0e0e0,stroke-width:1px,color:#e0e0e0;
+    style I fill:#000,stroke:#e0e0e0,stroke-width:1px,color:#e0e0e0;
+    style J fill:#000,stroke:#00e676,stroke-width:2px,color:#00e676;
+
+    linkStyle 0 stroke:#e0e0e0,stroke-width:1px;
+    linkStyle 1 stroke:#e0e0e0,stroke-width:1px;
+    linkStyle 2 stroke:#e0e0e0,stroke-width:1px;
+    linkStyle 3 stroke:#e0e0e0,stroke-width:1px;
+    linkStyle 4 stroke:#e0e0e0,stroke-width:1px;
+    linkStyle 5 stroke:#e0e0e0,stroke-width:1px;
+    linkStyle 6 stroke:#e0e0e0,stroke-width:1px;
+    linkStyle 7 stroke:#e0e0e0,stroke-width:1px;
+    linkStyle 8 stroke:#00e676,stroke-width:2px;`;
+            document.getElementById('mermaidInput').value = sampleDiagramCode;
+        });
+    </script>
+
+</body>
+</html>
+    

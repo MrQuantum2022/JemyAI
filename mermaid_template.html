@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Workflow Visualizer</title>
+    <script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/svg-pan-zoom@3.6.1/dist/svg-pan-zoom.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Roboto+Mono:wght@300;400&display=swap" rel="stylesheet">
+    <style>
+        /* The Sci-Fi styling remains the same */
+        :root {
+            --background-color: #0a0a0a;
+            --primary-text-color: #e0e0e0;
+            --accent-color: #00faff;
+            --border-color: #222;
+        }
+        body {
+            font-family: 'Roboto Mono', monospace;
+            background-color: var(--background-color);
+            color: var(--primary-text-color);
+            margin: 0; padding: 0;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            overflow: hidden;
+        }
+        header {
+            padding: 15px 30px;
+            border-bottom: 1px solid var(--border-color);
+        }
+        header h1 {
+            font-size: 1.2em; font-weight: 400; margin: 0;
+            letter-spacing: 2px; text-transform: uppercase;
+        }
+        header h1 span { color: var(--accent-color); font-weight: 300; }
+        .panel-viewport {
+            width: 100%;
+            height: calc(100vh - 61px);
+            background-image:
+                linear-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255, 255, 255, 0.05) 1px, transparent 1px);
+            background-size: 20px 20px;
+            cursor: grab;
+        }
+        #mermaid-output { width: 100%; height: 100%; }
+        #mermaid-output svg { display: block; width: 100%; height: 100%; }
+    </style>
+</head>
+<body>
+    <header>
+        <h1>AI Workflow <span>Visualizer</span></h1>
+    </header>
+    <div class="panel-viewport">
+        <div id="mermaid-output">
+            
+        </div>
+    </div>
+
+    <div id="mermaid-code-container" style="display: none !important;">
+        
+        <!-- MERMAID_CODE_PLACEHOLDER -->
+        
+    </div>
+    <!-- END OF CHANGE -->
+
+    <script>
+        mermaid.initialize({ startOnLoad: false, theme: 'dark', /* ... existing theme config ... */ });
+        let panZoomInstance = null;
+
+        const renderDiagram = async (mermaidCode) => {
+            const outputContainer = document.getElementById('mermaid-output');
+            outputContainer.innerHTML = '';
+            if (!mermaidCode) { 
+                outputContainer.innerHTML = `<div style="padding: 20px; font-size: 14px; color: #888;">Awaiting workflow generation...</div>`;
+                return; 
+            }
+            try {
+                const tempDiv = document.createElement('div');
+                tempDiv.className = 'mermaid';
+                tempDiv.textContent = mermaidCode;
+                outputContainer.appendChild(tempDiv);
+                
+                await mermaid.run({ nodes: [tempDiv] });
+
+                const svgElement = outputContainer.querySelector('svg');
+                if (svgElement) {
+                    svgElement.style.maxWidth = '100%';
+                    svgElement.style.height = '720px';
+                    panZoomInstance = svgPanZoom(svgElement, {
+                        panEnabled: true, zoomEnabled: true, controlIconsEnabled: false,
+                        fit: true, center: true, minZoom: 0.1, maxZoom: 20
+                    });
+                }
+            } catch (e) { console.error("Mermaid Error:", e); }
+        };
+        
+        window.addEventListener('resize', () => {
+            if (panZoomInstance) {
+                panZoomInstance.resize();
+                panZoomInstance.fit();
+                panZoomInstance.center();
+            }
+        });
+        
+        // --- THIS IS THE KEY CHANGE (PART 2) ---
+        // On load, we now read the code from our hidden container.
+        window.addEventListener('load', () => {
+            const codeContainer = document.getElementById('mermaid-code-container');
+            const initialCode = codeContainer.textContent.trim();
+
+            // If the placeholder is still there, render nothing. 
+            // Otherwise, render the code injected by Python.
+            if (initialCode) {
+                 renderDiagram(initialCode);
+            } else {
+                 renderDiagram(''); // Renders the "Awaiting..." message
+            }
+        });
+        // --- END OF CHANGE ---
+        
+    </script>
+</body>
+</html>
+

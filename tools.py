@@ -1,0 +1,390 @@
+import streamlit as st
+from langchain.tools import Tool
+from langchain_core.prompts import PromptTemplate
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_google_genai import ChatGoogleGenerativeAI
+from langchain_core.runnables import RunnablePassthrough
+from langchain_core.output_parsers import StrOutputParser
+from langchain_community.tools.tavily_search import TavilySearchResults
+from database import get_all_summaries # New import
+import PyPDF2 as pdf
+import docx
+import io
+import json
+import os
+from PIL import Image
+import google.generativeai as genai
+from langchain.text_splitter import RecursiveCharacterTextSplitter
+from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_community.vectorstores import FAISS
+import pandas as pd
+from datetime import datetime
+from pydantic.v1 import BaseModel, Field, validator
+from langchain.tools import StructuredTool, Tool
+from langchain_core.output_parsers import JsonOutputParser
+from memory import get_memory
+from file_manager import (
+    list_library_contents,
+    read_file_content,
+    create_folder_in_library,
+    create_file_in_library,
+    LIBRARY_ROOT
+)
+
+
+HISTORY_DIR = "chat_history"
+SUMMARIES_DIR = "summaries"
+@st.cache_resource
+def get_summary_vector_store():
+    """
+    Builds and caches a vector store from all saved summaries.
+    This runs once and is cached for performance.
+    """
+    print("Building/loading summary vector store...")
+    summaries = get_all_summaries()
+    if not summaries:
+        return None
+    try:
+        embeddings = HuggingFaceEmbeddings(model_name="hkunlp/instructor-large")
+        vector_store = FAISS.from_texts(summaries, embedding=embeddings)
+        print("Summary vector store built successfully.")
+        return vector_store
+    except Exception as e:
+        st.error(f"Error building summary vector store: {e}")
+        return None
+
+def get_memory_search_tool():
+    """
+    Creates the tool that allows the agent to search its own long-term memory.
+    """
+    summary_vector_store = get_summary_vector_store()
+
+    def search_memory(query: str):
+        """The actual function the tool will run."""
+        if summary_vector_store is None:
+            return "No past conversation summaries are available to search."
+        # Search for the most relevant summary
+        relevant_summaries = summary_vector_store.similarity_search(query, k=2) # Get top 2
+        return "\n\n".join([doc.page_content for doc in relevant_summaries])
+
+    return Tool(
+        name="Search_Past_Conversations",
+        func=search_memory,
+        description="Use this tool if the user asks a question about a past conversation, project, or topic that is not in the immediate chat history. Use it to recall past information."
+    )
+
+def get_text_from_file(uploaded_files):
+    """
+    Extracts text from a list of unstructured files (PDF, DOCX, or TXT).
+    CSV logic has been removed from this function.
+    """
+    text = ""
+    for uploaded_file in uploaded_files:
+        try:
+            file_type = uploaded_file.type
+            if file_type == "application/pdf":
+                pdf_reader = pdf.PdfReader(uploaded_file)
+                for page in pdf_reader.pages:
+                    text += page.extract_text() or ""
+            elif file_type == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+                document = docx.Document(uploaded_file)
+                for para in document.paragraphs:
+                    text += para.text + "\n"
+            elif file_type == "text/plain":
+                stringio = io.StringIO(uploaded_file.getvalue().decode("utf-8"))
+                text += stringio.read()
+        except Exception as e:
+            st.error(f"Error reading file {uploaded_file.name}: {e}", icon="🚨")
+    return text
+
+# --- THIS IS THE NEW, EFFICIENT CSV PROCESSING FUNCTION ---
+def get_docs_from_csv(uploaded_files):
+    """
+    Reads CSV files and converts each row into a descriptive string document.
+    This is the "Row-as-Document" approach.
+    """
+    documents = []
+    for uploaded_file in uploaded_files:
+        try:
+            df = pd.read_csv(uploaded_file)
+            # Iterate through each row of the DataFrame
+            for index, row in df.iterrows():
+                # Convert the row to a string format, e.g., "Column1: Value1, Column2: Value2, ..."
+                row_string = ", ".join([f"{col}: {val}" for col, val in row.items()])
+                # Create a document for each row
+                documents.append(f"Row {index}: {row_string}")
+        except Exception as e:
+            st.error(f"Error reading CSV file {uploaded_file.name}: {e}", icon="🚨")
+    return documents
+# --- END OF NEW FUNCTION ---
+
+def get_description_from_image(uploaded_file, api_key):
+   
+    try:
+        genai.configure(api_key=api_key)
+        model = genai.GenerativeModel('gemini-2.5-flash')
+        image = Image.open(uploaded_file)
+        prompt = "Describe this image in detail. What are the key elements, objects, and concepts shown? If there is any text visible, transcribe it. Provide a comprehensive summary that can be used to answer questions about its content."
+        response = model.generate_content([prompt, image])
+        return response.text
+    except Exception as e:
+        st.error(f"Error processing image {uploaded_file.name}: {e}", icon="🚨")
+        return ""
+
+def get_text_chunks(text):
+   
+    text_splitter = RecursiveCharacterTextSplitter(chunk_size=10000, chunk_overlap=1000)
+    chunks = text_splitter.split_text(text)
+    return chunks
+
+def create_vector_store(text_chunks):
+   
+    try:
+        embeddings = HuggingFaceEmbeddings(model_name="hkunlp/instructor-large")
+        vector_store = FAISS.from_texts(text_chunks, embedding=embeddings)
+        return vector_store
+    except Exception as e:
+        st.error(f"Error creating vector store: {e}", icon="🚨")
+        return None
+
+class WorkflowVisualizerInput(BaseModel):
+    user_request: str = Field(description="The user's direct query or request for a workflow visualization. This must be a simple, clear string.")
+
+
+# --- FILE WRITING UTILITY ---
+def update_mermaid_file(mermaid_code):
+    """Reads the template, injects new code, and overwrites the mermaid.html file."""
+    try:
+        template_path = 'mermaid_template.html'
+        output_path = 'landingPage/mermaid.html'
+        with open(template_path, 'r') as f:
+            template_content = f.read()
+        
+        # We need to escape backticks, backslashes, and newlines for JavaScript
+        escaped_code = mermaid_code.replace('\\', '\\\\').replace('`', '\\`')
+        
+        new_content = template_content.replace('<!-- MERMAID_CODE_PLACEHOLDER -->', escaped_code)
+        with open(output_path, 'w') as f:
+            f.write(new_content)
+        st.success("Success! The visualizer file has been updated. Please refresh the visualizer browser tab to see the changes.")
+        return "Success! The visualizer file has been updated. Please refresh the visualizer browser tab to see the changes."
+    except Exception as e:
+        return f"Error writing to visualizer file: {e}"
+
+
+def get_prompt_manager_chain(gemini_api_key):
+    """
+    This chain acts as a translator. It takes a high-level creative brief
+    and converts it into a set of hyper-specific, step-by-step instructions
+    for a code-generating AI.
+    """
+    llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0.0, google_api_key=gemini_api_key)
+    
+    prompt_template = """
+    You are a Prompt Manager. Your input is a high-level creative brief from another AI. 
+    Your job is to convert this brief into a hyper-specific, instructional, step-by-step prompt that a code-generating AI (the Diagrammer) can follow without any ambiguity. 
+    Extract all key nodes, relationships, and structural information. The final output should be a clear set of instructions for the Diagrammer.
+
+    CREATIVE BRIEF:
+    {creative_brief}
+
+    INSTRUCTIONAL PROMPT FOR DIAGRAMMER:
+    """
+    prompt = ChatPromptTemplate.from_template(prompt_template)
+    return prompt | llm | StrOutputParser()
+
+# --- SPECIALIST CHAIN 2: The "Diagrammer" (Model D) ---
+def get_diagrammer_chain(gemini_api_key):
+    """
+    This is a strict, memoryless code generator. It takes a specific set of
+    instructions and its ONLY output is raw Mermaid.js code.
+    """
+    llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0.0, google_api_key=gemini_api_key)
+    prompt_template = """
+    You are a Mermaid.js code generator. Your input is a detailed, instructional prompt. 
+    Your output MUST be ONLY the raw, valid Mermaid.js code based on those instructions.
+    CRITICAL: Mermaid code must not contain any () brackets or "" or notes or title or any styling, anywhere in the code, as they break the visualizer.
+    Do not add any explanations, markdown formatting, or any other text.
+
+    INSTRUCTIONS:
+    {instructional_prompt}
+    """
+    prompt = ChatPromptTemplate.from_template(prompt_template)
+    return prompt | llm | StrOutputParser()
+
+
+# --- TOOL DEFINITIONS ---
+# (The get_document_qa_tool and get_web_search_tool functions remain unchanged)
+def get_document_qa_tool(gemini_api_key, vector_store):
+    """
+    Creates and returns the Document Question Answering tool.
+    This tool now REQUIRES the vector_store to be passed to it.
+    """
+    llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0, google_api_key=gemini_api_key)
+    retriever = vector_store.as_retriever()
+    
+    prompt_template = """
+    Answer the question as detailed as possible from the provided context. Make sure to provide all the details.
+    If the answer is not in the provided context, just say, "The answer is not available in your documents."
+    Do not provide a wrong answer.
+
+    Context:
+    {context}
+
+    Question:
+    {question}
+
+    Answer:
+    """
+    prompt = PromptTemplate(template=prompt_template, input_variables=["context", "question"])
+
+    rag_chain = (
+        {"context": retriever, "question": RunnablePassthrough()}
+        | prompt
+        | llm
+        | StrOutputParser()
+    )
+
+    return Tool(
+        name="Document_Question_Answering",
+        func=rag_chain.invoke,
+        description="CRITICAL: Use this tool for ANY question that refers to 'the document', 'the file', or 'the context'. This includes requests to 'describe an image', as you will be working from a text description of the image that has already been processed. DO NOT use your general knowledge for these questions."
+    )
+
+def get_web_search_tool(tavily_api_key):
+    """Creates and returns the Tavily Web Search tool."""
+    search = TavilySearchResults(k=3, tavily_api_key=tavily_api_key)
+    return Tool(
+        name="Web_Search",
+        func=search.invoke,
+        description="Use this tool when the user asks for real-time information, current events, prices, or information about topics not covered in their documents."
+    )
+
+# Schema for the list_files tool
+class ListFilesInput(BaseModel):
+    subdirectory: str = Field(default=".", description="The relative path of the folder within the library to list. Defaults to the library root.")
+
+def get_list_files_tool():
+    """Creates a tool for the agent to list files in the library."""
+    
+    def list_files_wrapper(subdirectory: str = "."):
+        """Safely lists contents of a library subdirectory."""
+        items,message = list_library_contents(subdirectory)
+        if items is not None:
+            if not items:
+                return "The specified folder is empty."
+            # Format the output nicely for the agent
+            # folders = [f"[Folder] {item}" for item in items if os.path.isdir(os.path.join(LIBRARY_ROOT, subdirectory, item))]
+            # files = [f"[File] {item}" for item in items if os.path.isfile(os.path.join(LIBRARY_ROOT, subdirectory, item))]
+            return "Contents:\n" + "\n".join(items)
+        else:
+            return f"Error occurred in finding the directory :- {message}" # Return the error message from file_manager
+
+    return StructuredTool.from_function(
+        func=list_files_wrapper,
+        name="List_Library_Files",
+        description="Lists all files and folders within a specified subdirectory of the user's persistent file library. Use this to explore the library's contents.",
+        args_schema=ListFilesInput
+    )
+
+# Schema for the read_file tool
+class ReadFileInput(BaseModel):
+    filepath: str = Field(..., description="The relative path to the file within the library (e.g., 'notes.txt' or 'project_alpha/report.pdf').")
+
+def get_read_file_tool():
+    """Creates a tool for the agent to read text-based files from the library."""
+    
+    def read_file_wrapper(filepath: str):
+        """Safely reads the content of a text-based file from the library."""
+        # For now, only allow reading specific text-based types for safety/simplicity
+        allowed_extensions = ['.txt', '.py', '.md', '.html', '.css', '.js', '.json', '.csv', '.jsonl']
+        file_extension = os.path.splitext(filepath)[1].lower()
+        
+        if file_extension not in allowed_extensions:
+            return f"Error: Reading files of type '{file_extension}' is not currently supported by this tool. Supported types are: {', '.join(allowed_extensions)}."
+            
+        content, message = read_file_content(filepath)
+        if content is not None:
+            # Return only the first N characters to prevent overloading context window
+            max_chars = 4000
+            if len(content) > max_chars:
+                return f"File Content (first {max_chars} chars):\n{content[:max_chars]}"
+            else:
+                 # If the content is not too long, return the whole thing
+                 return f"File Content:\n```\n{content}\n```"
+        else:
+            # Handle the case where read_file_content returned an error
+            return f"Error reading file: {message}"
+
+    return StructuredTool.from_function(
+        func=read_file_wrapper, name="Read_Library_File",
+        description="Reads the content of a specified text-based file from the library.",
+        args_schema=ReadFileInput
+    )
+        
+class CreateFolderInput(BaseModel):
+    relative_folder_path: str = Field(..., description="The relative path for the new folder within the library (e.g., 'new_project' or 'project_alpha/data'). Parent directories will be created if they don't exist.")
+
+def get_create_folder_tool():
+    """Creates a tool for the agent to create folders in the library."""
+    
+    def create_folder_wrapper(relative_folder_path: str):
+        """Safely creates a new folder within the library."""
+        success, message = create_folder_in_library(relative_folder_path)
+        if success:
+            return message # Return the success message from file_manager
+        else:
+            return f"Error creating folder: {message}" # Return the error message
+
+    return StructuredTool.from_function(
+        func=create_folder_wrapper,
+        name="Create_Library_Folder",
+        description="Creates a new folder (and any necessary parent folders) within the JemyOS library at the specified relative path. Use this to organize files.",
+        args_schema=CreateFolderInput
+    )
+
+class CreateFileInput(BaseModel):
+    relative_filepath: str = Field(..., description="The relative path for the new file within the library (e.g., 'notes.txt' or 'project_alpha/main.py'). Include the file extension.")
+    # Make content optional with a default empty string
+    content: str = Field(default="", description="The text content to write into the new file. Defaults to empty if not provided.")
+
+def get_create_file_tool():
+    """Creates a tool for the agent to create text files in the library."""
+    
+    def create_file_wrapper(input_json_string: str):
+        """
+        Safely creates a new text file within the library.
+        Expects a JSON formatted string containing 'relative_filepath' and optional 'content'.
+        """
+        try:
+            # Step 1: Parse the JSON string input from the agent
+            input_data = json.loads(input_json_string)
+            
+            # Step 2: Extract arguments using the schema for validation (optional but good)
+            validated_input = CreateFileInput(**input_data)
+            relative_filepath = validated_input.relative_filepath
+            content = validated_input.content # Will be "" if not provided in JSON
+
+            # Step 3: Call the actual file manager function
+            success, message = create_file_in_library(relative_filepath, content)
+            
+            # Return the message from file_manager directly
+            print(success)
+            return message 
+        except json.JSONDecodeError:
+            return "Error: Input was not valid JSON. Please provide input as a JSON string like {'relative_filepath': 'path/to/file.txt', 'content': '...'}"
+        except Exception as e:
+            # Catch validation errors or other issues
+            return f"Error processing request: {e}"
+    tool_description = (
+        "Creates a new text file (or overwrites an existing one) within the JemyOS library. "
+        "CRITICAL: Your input MUST be a valid JSON string containing the keys 'relative_filepath' (required string) "
+        "and 'content' (optional string, defaults to empty). "
+        "Example: {'relative_filepath': 'my_folder/my_notes.txt', 'content': 'This is my note.'}"
+    )
+    return StructuredTool.from_function(
+        func=create_file_wrapper,
+        name="Create_Library_File",
+        description=tool_description,
+        args_schema=CreateFileInput
+    )

@@ -1,0 +1,41 @@
+# Secrets
+.streamlit/secrets.toml
+.env
+.env.*
+!.env.example
+
+# Personal runtime data — auto-created on first run, never commit contents
+chat_history/*
+!chat_history/.gitkeep
+summaries/*
+!summaries/.gitkeep
+library/*
+!library/.gitkeep
+
+# Blender session artifacts — large binaries, regenerated at runtime
+output/*.blend
+output/*.blend1
+output/*.png
+!output/.gitkeep
+
+# Python virtual environment (created directly in project root)
+Scripts/
+share/
+Lib/
+Include/
+pyvenv.cfg
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+venv/
+.venv/
+env/
+
+# Node
+node_modules/
+
+# OS
+.DS_Store
+Thumbs.db
