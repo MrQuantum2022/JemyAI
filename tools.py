@@ -13,7 +13,8 @@ import io
 import json
 import os
 from PIL import Image
-import google.generativeai as genai
+from langchain_core.messages import HumanMessage
+import base64
 from langchain.text_splitter import RecursiveCharacterTextSplitter
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_community.vectorstores import FAISS
@@ -119,14 +120,23 @@ def get_docs_from_csv(uploaded_files):
 # --- END OF NEW FUNCTION ---
 
 def get_description_from_image(uploaded_file, api_key):
-   
+
     try:
-        genai.configure(api_key=api_key)
-        model = genai.GenerativeModel('gemini-2.5-flash')
+        llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", google_api_key=api_key)
         image = Image.open(uploaded_file)
+        if image.mode != "RGB":
+            image = image.convert("RGB")
+        buffer = io.BytesIO()
+        image.save(buffer, format="JPEG")
+        image_b64 = base64.b64encode(buffer.getvalue()).decode("utf-8")
+
         prompt = "Describe this image in detail. What are the key elements, objects, and concepts shown? If there is any text visible, transcribe it. Provide a comprehensive summary that can be used to answer questions about its content."
-        response = model.generate_content([prompt, image])
-        return response.text
+        message = HumanMessage(content=[
+            {"type": "text", "text": prompt},
+            {"type": "image_url", "image_url": f"data:image/jpeg;base64,{image_b64}"},
+        ])
+        response = llm.invoke([message])
+        return response.content
     except Exception as e:
         st.error(f"Error processing image {uploaded_file.name}: {e}", icon="🚨")
         return ""
