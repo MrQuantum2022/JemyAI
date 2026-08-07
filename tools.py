@@ -6,7 +6,7 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_core.runnables import RunnablePassthrough
 from langchain_core.output_parsers import StrOutputParser
 from langchain_community.tools.tavily_search import TavilySearchResults
-from database import get_all_summaries # New import
+from database import get_summary_records
 import PyPDF2 as pdf
 import docx
 import io
@@ -15,6 +15,7 @@ import os
 from PIL import Image
 from langchain_core.messages import HumanMessage
 import base64
+from pathlib import Path
 from langchain.text_splitter import RecursiveCharacterTextSplitter
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_community.vectorstores import FAISS
@@ -31,37 +32,90 @@ from file_manager import (
     create_file_in_library,
     LIBRARY_ROOT
 )
+from sandbox import (
+    install_python_packages,
+    list_sandbox_files,
+    read_sandbox_file,
+    run_python_file,
+    setup_sandbox,
+    write_sandbox_file,
+)
 
 
 HISTORY_DIR = "chat_history"
 SUMMARIES_DIR = "summaries"
+EMBEDDING_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
+SUMMARY_INDEX_DIR = Path(SUMMARIES_DIR) / "summary_vector_index"
+SUMMARY_INDEX_MANIFEST = SUMMARY_INDEX_DIR / "manifest.json"
+setup_sandbox()
 @st.cache_resource
 def get_summary_vector_store():
     """
-    Builds and caches a vector store from all saved summaries.
-    This runs once and is cached for performance.
+    Loads a persisted summary index, incrementally adding new summaries when
+    possible. A full rebuild is only needed when an existing summary changes.
     """
-    print("Building/loading summary vector store...")
-    summaries = get_all_summaries()
-    if not summaries:
+    records = get_summary_records()
+    if not records:
         return None
+
     try:
-        embeddings = HuggingFaceEmbeddings(model_name="hkunlp/instructor-large")
-        vector_store = FAISS.from_texts(summaries, embedding=embeddings)
-        print("Summary vector store built successfully.")
+        embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL_NAME)
+        current_digests = {record["filename"]: record["digest"] for record in records}
+        vector_store = None
+
+        if SUMMARY_INDEX_MANIFEST.is_file():
+            manifest = json.loads(SUMMARY_INDEX_MANIFEST.read_text(encoding="utf-8"))
+            saved_digests = manifest.get("summary_digests", {})
+            if manifest.get("embedding_model") == EMBEDDING_MODEL_NAME and set(saved_digests).issubset(current_digests):
+                unchanged = all(current_digests[name] == digest for name, digest in saved_digests.items())
+                if unchanged:
+                    vector_store = FAISS.load_local(
+                        str(SUMMARY_INDEX_DIR),
+                        embeddings,
+                        allow_dangerous_deserialization=True,
+                    )
+                    new_records = [record for record in records if record["filename"] not in saved_digests]
+                    if new_records:
+                        vector_store.add_texts([record["content"] for record in new_records])
+                        vector_store.save_local(str(SUMMARY_INDEX_DIR))
+                        saved_digests.update({record["filename"]: record["digest"] for record in new_records})
+                        SUMMARY_INDEX_MANIFEST.write_text(
+                            json.dumps({
+                                "embedding_model": EMBEDDING_MODEL_NAME,
+                                "summary_digests": saved_digests,
+                            }, indent=2),
+                            encoding="utf-8",
+                        )
+                        print(f"Added {len(new_records)} new summary record(s) to the persistent index.")
+
+        if vector_store is None:
+            vector_store = FAISS.from_texts([record["content"] for record in records], embedding=embeddings)
+            SUMMARY_INDEX_DIR.mkdir(parents=True, exist_ok=True)
+            vector_store.save_local(str(SUMMARY_INDEX_DIR))
+            SUMMARY_INDEX_MANIFEST.write_text(
+                json.dumps({
+                    "embedding_model": EMBEDDING_MODEL_NAME,
+                    "summary_digests": current_digests,
+                }, indent=2),
+                encoding="utf-8",
+            )
+            print("Built persistent summary vector store.")
         return vector_store
     except Exception as e:
-        st.error(f"Error building summary vector store: {e}")
+        st.error(f"Error loading summary vector store: {e}")
         return None
 
 def get_memory_search_tool():
     """
     Creates the tool that allows the agent to search its own long-term memory.
     """
-    summary_vector_store = get_summary_vector_store()
+    summary_vector_store = None
 
     def search_memory(query: str):
         """The actual function the tool will run."""
+        nonlocal summary_vector_store
+        if summary_vector_store is None:
+            summary_vector_store = get_summary_vector_store()
         if summary_vector_store is None:
             return "No past conversation summaries are available to search."
         # Search for the most relevant summary
@@ -122,7 +176,7 @@ def get_docs_from_csv(uploaded_files):
 def get_description_from_image(uploaded_file, api_key):
 
     try:
-        llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", google_api_key=api_key)
+        llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash", google_api_key=api_key)
         image = Image.open(uploaded_file)
         if image.mode != "RGB":
             image = image.convert("RGB")
@@ -150,7 +204,7 @@ def get_text_chunks(text):
 def create_vector_store(text_chunks):
    
     try:
-        embeddings = HuggingFaceEmbeddings(model_name="hkunlp/instructor-large")
+        embeddings = HuggingFaceEmbeddings(model_name=EMBEDDING_MODEL_NAME)
         vector_store = FAISS.from_texts(text_chunks, embedding=embeddings)
         return vector_store
     except Exception as e:
@@ -188,7 +242,7 @@ def get_prompt_manager_chain(gemini_api_key):
     and converts it into a set of hyper-specific, step-by-step instructions
     for a code-generating AI.
     """
-    llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0.0, google_api_key=gemini_api_key)
+    llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash", temperature=0.0, google_api_key=gemini_api_key)
     
     prompt_template = """
     You are a Prompt Manager. Your input is a high-level creative brief from another AI. 
@@ -209,7 +263,7 @@ def get_diagrammer_chain(gemini_api_key):
     This is a strict, memoryless code generator. It takes a specific set of
     instructions and its ONLY output is raw Mermaid.js code.
     """
-    llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0.0, google_api_key=gemini_api_key)
+    llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash", temperature=0.0, google_api_key=gemini_api_key)
     prompt_template = """
     You are a Mermaid.js code generator. Your input is a detailed, instructional prompt. 
     Your output MUST be ONLY the raw, valid Mermaid.js code based on those instructions.
@@ -230,7 +284,7 @@ def get_document_qa_tool(gemini_api_key, vector_store):
     Creates and returns the Document Question Answering tool.
     This tool now REQUIRES the vector_store to be passed to it.
     """
-    llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=0, google_api_key=gemini_api_key)
+    llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash", temperature=0, google_api_key=gemini_api_key)
     retriever = vector_store.as_retriever()
     
     prompt_template = """
@@ -362,39 +416,139 @@ def get_create_file_tool():
     """Creates a tool for the agent to create text files in the library."""
     
     def create_file_wrapper(input_json_string: str):
-        """
-        Safely creates a new text file within the library.
-        Expects a JSON formatted string containing 'relative_filepath' and optional 'content'.
-        """
+        """Safely creates a text file from a ReAct-compatible JSON input string."""
         try:
-            # Step 1: Parse the JSON string input from the agent
             input_data = json.loads(input_json_string)
-            
-            # Step 2: Extract arguments using the schema for validation (optional but good)
-            validated_input = CreateFileInput(**input_data)
-            relative_filepath = validated_input.relative_filepath
-            content = validated_input.content # Will be "" if not provided in JSON
-
-            # Step 3: Call the actual file manager function
-            success, message = create_file_in_library(relative_filepath, content)
-            
-            # Return the message from file_manager directly
-            print(success)
-            return message 
+            validated_input = CreateFileInput(
+                **input_data,
+            )
+            success, message = create_file_in_library(
+                validated_input.relative_filepath,
+                validated_input.content,
+            )
+            return message if success else f"Error creating file: {message}"
         except json.JSONDecodeError:
-            return "Error: Input was not valid JSON. Please provide input as a JSON string like {'relative_filepath': 'path/to/file.txt', 'content': '...'}"
+            return (
+                'Error: Input must be valid JSON, for example '
+                '{"relative_filepath": "notes.txt", "content": "My note."}.'
+            )
         except Exception as e:
-            # Catch validation errors or other issues
             return f"Error processing request: {e}"
     tool_description = (
         "Creates a new text file (or overwrites an existing one) within the JemyOS library. "
-        "CRITICAL: Your input MUST be a valid JSON string containing the keys 'relative_filepath' (required string) "
-        "and 'content' (optional string, defaults to empty). "
-        "Example: {'relative_filepath': 'my_folder/my_notes.txt', 'content': 'This is my note.'}"
+        "Its input MUST be a JSON object with 'relative_filepath' (required) and "
+        "'content' (optional; defaults to empty), for example: "
+        '{"relative_filepath": "my_folder/my_notes.txt", "content": "This is my note."}'
     )
-    return StructuredTool.from_function(
+    return Tool(
         func=create_file_wrapper,
         name="Create_Library_File",
         description=tool_description,
-        args_schema=CreateFileInput
+    )
+
+
+# --- RESTRICTED CODING SANDBOX TOOLS ---
+def get_list_sandbox_files_tool():
+    """List the agent's isolated coding workspace."""
+    def list_files(subdirectory: str = "."):
+        try:
+            items = list_sandbox_files(subdirectory or ".")
+            return "Sandbox is empty." if not items else "Sandbox contents:\n" + "\n".join(items)
+        except ValueError as exc:
+            return f"Sandbox error: {exc}"
+
+    return Tool(
+        name="List_Sandbox_Files",
+        func=list_files,
+        description="Lists files in the isolated coding sandbox. Input is an optional relative folder path, or '.' for its root.",
+    )
+
+
+def get_read_sandbox_file_tool():
+    """Read a text file in the isolated coding workspace."""
+    def read_file(relative_filepath: str):
+        try:
+            return "Sandbox file content:\n" + read_sandbox_file(relative_filepath)
+        except ValueError as exc:
+            return f"Sandbox error: {exc}"
+
+    return Tool(
+        name="Read_Sandbox_File",
+        func=read_file,
+        description="Reads a text file from the isolated coding sandbox. Input must be its relative path.",
+    )
+
+
+def get_write_sandbox_file_tool():
+    """Write agent-authored source or test code to the coding sandbox."""
+    def write_file(input_json_string: str):
+        try:
+            payload = json.loads(input_json_string)
+            filepath = payload["relative_filepath"]
+            content = payload.get("content", "")
+            return write_sandbox_file(filepath, content)
+        except json.JSONDecodeError:
+            return "Sandbox error: input must be valid JSON."
+        except (KeyError, TypeError):
+            return "Sandbox error: JSON must include 'relative_filepath' and optional 'content'."
+        except ValueError as exc:
+            return f"Sandbox error: {exc}"
+
+    return Tool(
+        name="Write_Sandbox_File",
+        func=write_file,
+        description=(
+            "Writes a text file in the isolated coding sandbox. Its input MUST be JSON with "
+            "'relative_filepath' and 'content', for example: "
+            '{"relative_filepath": "tests/check.py", "content": "assert 2 + 2 == 4"}'
+        ),
+    )
+
+
+def get_run_sandbox_python_tool():
+    """Run a self-contained sandbox Python file as a test."""
+    def run_file(relative_filepath: str):
+        try:
+            return run_python_file(relative_filepath)
+        except ValueError as exc:
+            return f"Sandbox error: {exc}"
+
+    return Tool(
+        name="Run_Sandbox_Python",
+        func=run_file,
+        description=(
+            "Runs one self-contained .py file from the isolated coding sandbox and reports output. "
+            "It has a 5-second limit and blocks imports, file/network/process APIs, and dunder access. "
+            "Input must be the relative .py path."
+        ),
+    )
+
+
+def get_install_sandbox_python_packages_tool():
+    """Install user-requested Python packages only in the sandbox virtual environment."""
+    def install_packages(input_json_string: str):
+        try:
+            payload = json.loads(input_json_string)
+            packages = payload["packages"]
+            import_names = payload.get("import_names", [])
+            if not isinstance(packages, list) or not isinstance(import_names, list):
+                return "Sandbox error: 'packages' and 'import_names' must be JSON arrays."
+            return install_python_packages(packages, import_names)
+        except json.JSONDecodeError:
+            return "Sandbox error: input must be valid JSON."
+        except (KeyError, TypeError):
+            return "Sandbox error: JSON must include a 'packages' array."
+        except ValueError as exc:
+            return f"Sandbox error: {exc}"
+
+    return Tool(
+        name="Install_Sandbox_Python_Packages",
+        func=install_packages,
+        description=(
+            "Installs Python packages only into the sandbox's separate virtual environment. "
+            "Use ONLY after the user explicitly asks to install a library. Input MUST be JSON with "
+            "a 'packages' array of normal PyPI specs and optional 'import_names' array, for example: "
+            '{"packages": ["requests==2.32.3"], "import_names": ["requests"]}. '
+            "URLs, local paths, shell flags, and non-Python installers are rejected."
+        ),
     )

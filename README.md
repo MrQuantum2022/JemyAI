@@ -1,102 +1,149 @@
-# JemyOS & Project Chimera
+# JemyAI
 
-Two related AI projects sharing a codebase: **JemyOS**, a tool-using conversational assistant with persistent memory and RAG, and **Project Chimera**, a natural-language-driven Blender co-pilot. Both are built on LangChain + Google Gemini.
+> A personal AI workspace for research, documents, diagrams, file management, and safe code experiments.
 
----
+JemyAI combines a Streamlit chat experience with tool-using agents, persistent memory, retrieval over your documents, a private file vault, Mermaid visualizations, and an isolated Python coding workspace. The repository also includes **Project Chimera**, a local Blender co-pilot.
 
-## JemyOS
+## Highlights
 
-A multi-page Streamlit assistant ("Jemy") that goes beyond a chat wrapper: it has long-term memory, retrieval over your own documents, a sandboxed persistent file library, and a dedicated multi-model pipeline for turning conversation into rendered diagrams.
+- **Choose your model** — switch the main agent between Gemini 3.5 Flash and Groq's GPT-OSS 120B.
+- **Tool-using agent** — web search, long-term memory lookup, document Q&A, library management, and coding tools.
+- **Document intelligence** — upload PDF, DOCX, TXT, CSV, or images and ask questions over their contents.
+- **Fast persistent memory** — summaries are indexed with FAISS only when needed and incrementally updated afterward.
+- **Diagram pipeline** — turn a natural-language request into Mermaid diagrams through a dedicated creative-brief and diagramming flow.
+- **Private library** — save, browse, read, and organize project files in a path-protected local vault.
+- **Coding sandbox** — let the agent write and run self-contained Python tests in an isolated workspace with execution limits.
+- **Sandbox packages** — explicitly requested Python packages install only into the sandbox's own virtual environment.
 
-### Architecture
+## Architecture
 
-**Agent.** A LangChain ReAct agent (`create_react_agent` + `AgentExecutor`, Gemini 2.5 Flash) orchestrating six tools: web search (Tavily), long-term memory search, RAG document Q&A, and three sandboxed file-library operations (list / read / create).
+```text
+You
+ │
+ ▼
+Streamlit chat ──► Gemini 3.5 Flash / Groq GPT-OSS 120B
+                         │
+          ┌──────────────┼──────────────────────┐
+          ▼              ▼                      ▼
+     Web search      Memory + RAG         Library + sandbox
+     (Tavily)       (FAISS vectors)       (restricted Python)
+                         │
+                         ▼
+                  Mermaid visualization
+```
 
-**Memory — three tiers.**
-1. *Session buffer*: every message is appended to a per-day JSONL file (`chat_history/YYYY-MM-DD.jsonl`) and reloaded on the next session that day.
-2. *Consolidation*: once the live buffer passes 50 messages, a Gemini call summarizes the conversation, saves it to `summaries/`, and trims the active buffer to the last 4 messages.
-3. *Long-term recall*: every saved summary is embedded (`instructor-large`) into a FAISS index the agent can semantically search via a dedicated tool.
+## Quick start
 
-![Memory Crawler architecture](landingPage/image.png)
-
-**RAG pipeline.** Multimodal ingestion — PDF, DOCX, TXT, CSV (row-as-document), and images (described by a vision model, then fed into the same text pipeline) — chunked and embedded into a FAISS store, retrieved through an LCEL chain.
-
-**Diagram pipeline — three specialized models, not one.** A keyword dispatcher routes requests across 20+ diagram types to a three-stage chain: the main agent drafts a natural-language "creative brief," a Prompt Manager chain converts that into unambiguous step-by-step instructions, and a temperature-0 Diagrammer emits nothing but syntax-constrained Mermaid.js. The result is written into `landingPage/mermaid.html` for live viewing.
-
-![Prompt Manager pipeline](landingPage/promptManager.png)
-
-See `examples/` for real saved outputs from this pipeline across very different domains (a rocket engine flow diagram, a UML class diagram, a sorting-algorithm flowchart, a mixture-of-experts architecture diagram, a Gantt timeline) — evidence it holds up outside one narrow use case.
-
-**File library.** A sandboxed vault (`library/`) the agent can list, read from, and write to, with path-traversal protection: every path is resolved and checked for containment within the library root before any file operation runs.
-
-**Voice.** Every response is condensed to a short spoken-style summary and converted to audio via a direct call to Gemini's TTS endpoint (not yet in the Python SDK at time of writing), manually decoded from base64 PCM into a WAV file and autoplayed.
-
-### Setup
+### 1. Create a virtual environment
 
 ```bash
 python -m venv .venv
-source .venv/bin/activate   # .venv\Scripts\activate on Windows
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-Create `.streamlit/secrets.toml` (gitignored — never commit this):
+### 2. Configure API keys
+
+Create `.streamlit/secrets.toml`. This file is ignored by Git and must never be committed.
+
 ```toml
 GEMINI_API_KEY = "your-gemini-api-key"
 TAVILY_API_KEY = "your-tavily-api-key"
+GROQ_API_KEY = "your-groq-api-key" # Optional; required only for the Groq model option
 ```
 
-Run:
+### 3. Run JemyAI
+
 ```bash
 streamlit run JemyOS.py
 ```
 
----
+Open the **Chat** page from the Streamlit sidebar. Select Gemini or Groq from the model menu beside the message field, then send a prompt.
 
-## Project Chimera — LLM-Driven Blender Co-Pilot
+## Features in detail
 
-A separate Streamlit app that turns natural language into live changes in an open Blender scene.
+### Agent and model switching
 
-**How it works.** You describe a scene or an edit; Gemini generates a Blender Python (`bpy`) script, which runs in headless Blender via `subprocess`. File I/O is deliberately kept out of the model's hands — open/save commands are wrapped deterministically around the generated code rather than left to the prompt, which removed a recurring class of failure during development.
+The main ReAct agent can use either:
 
-**Live sync.** A companion Blender add-on (`blender_add_on.py`) registers a timer that polls the session `.blend` file every second and reverts/reloads the open scene when it changes — so edits made through the chat show up in an already-open Blender window without manual reloading.
+| Provider | Model | Best for |
+| --- | --- | --- |
+| Google | `gemini-3.5-flash` | Multimodal reasoning and Gemini-based workflows |
+| Groq | `openai/gpt-oss-120b` | Fast tool-using conversations through Groq |
 
-### Requirements
+The selected model controls the main chat agent. The diagram, image-description, and summarization helpers continue to use Gemini because they are dedicated Gemini workflows.
 
-- A local Blender installation (developed against Blender 4.5). **This cannot run as a hosted web app** — it shells out to a Blender executable on the machine it runs on, so it's a local tool, not something deployable to a cloud host.
-- Update `BLENDER_EXECUTABLE_PATH` in `bridge_app.py` to your local Blender path.
+### Memory and document retrieval
 
-### Setup
+- Chat messages are saved as daily JSONL history files.
+- Long conversations are condensed into summaries after the configured threshold.
+- Saved summaries use `all-MiniLM-L6-v2` embeddings in a persistent FAISS index.
+- The summary index is lazy-loaded: normal startup does not build embeddings.
+- Uploaded documents are chunked and retrieved through a temporary document Q&A chain for the current session.
 
-1. Install and enable `blender_add_on.py` in Blender (Edit → Preferences → Add-ons → Install).
-2. In Blender's 3D viewport sidebar, open the "IntelliChat" tab and click "Start Live Sync."
-3. Run the co-pilot app:
+### File library
+
+The `library/` directory is a persistent local vault. Jemy can list, read, create folders, and write supported text files without being able to escape the library root.
+
+### Coding sandbox
+
+The `sandbox_workspace/` folder is separate from the file library and ignored by Git. The agent can:
+
+1. Write and inspect sandbox files.
+2. Run self-contained Python test files with time, memory, output, and file-size limits.
+3. Install user-requested Python packages only into `sandbox_workspace/.venv`.
+
+The sandbox rejects shell commands, paths outside the workspace, unsafe imports, dunder escape paths, and installer URLs or flags. It is a practical local guardrail, not a replacement for a Docker container or virtual machine when executing untrusted code.
+
+### Mermaid diagrams
+
+Diagram prompts are routed through a three-stage flow:
+
+1. The main agent produces a creative brief.
+2. A prompt manager turns it into precise diagram instructions.
+3. A diagrammer produces Mermaid syntax for the local visualizer.
+
+Explore sample diagrams in [`examples/`](examples/).
+
+## Project Chimera: Blender co-pilot
+
+Project Chimera is a separate local Streamlit app that turns natural-language requests into Blender scene changes.
+
+1. Install and enable `blender_add_on.py` in Blender.
+2. Set `BLENDER_EXECUTABLE_PATH` in `bridge_app.py` for your computer.
+3. Start the companion app:
+
    ```bash
    streamlit run bridge_app.py
    ```
-4. Describe a scene or an edit in the chat — watch it appear in Blender.
 
----
+Chimera must run locally because it invokes a local Blender executable.
 
 ## Project structure
 
-```
-JemyOS.py              Streamlit entry point / landing page
-agent.py                ReAct agent construction
-tools.py                 Tool definitions: RAG, search, memory, library, diagram chains
-memory.py, database.py  Three-tier memory system
-summarizer.py            Conversation summarization
-visualizer.py            Embedded Mermaid renderer (Streamlit component)
-file_manager.py          Sandboxed file library backend
-voice.py                  Text-to-speech pipeline
-pages/app.py              Main chat page
-pages/Library_Explorer.py Library browser page
-bridge_app.py              Project Chimera entry point
-blender_add_on.py          Blender live-sync add-on
-blender_scripts/            Example standalone bpy scripts
-examples/                    Saved sample diagram outputs
+```text
+JemyOS.py                   Streamlit landing page
+pages/app.py                Main chat UI and model selector
+agent.py                    ReAct agent construction
+tools.py                    Agent, RAG, diagram, library, and sandbox tools
+memory.py / database.py     Chat history and persistent summary memory
+sandbox.py                  Restricted local Python workspace
+file_manager.py             Path-protected persistent file library
+visualizer.py               Mermaid visualizer integration
+bridge_app.py               Project Chimera Streamlit app
+blender_add_on.py           Blender live-sync add-on
+examples/                   Mermaid diagram examples
 ```
 
-## Notes
+## Privacy and Git hygiene
 
-- `chat_history/`, `summaries/`, and `library/` are gitignored — they hold real personal data generated at runtime, not source code. They're created automatically on first run.
-- Dependencies are version-pinned to a tested-compatible set. LangChain has an active 1.x rewrite in progress that changes several core import paths (`AgentExecutor`, `hub`, `ConversationBufferMemory`, and the text splitter module are absent from the new API); this project intentionally stays on the last stable 0.3.x line until a deliberate migration.
+The repository intentionally excludes API keys, `.env` files, chat history, summaries, library files, sandbox output, generated Blender artifacts, Python environments, and caches. Before committing, verify the staged files with:
+
+```bash
+git status
+git diff --cached
+```
+
+## License
+
+No license has been selected yet. Add one before distributing the project publicly.

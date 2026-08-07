@@ -60,21 +60,66 @@
     <div id="mermaid-code-container" style="display: none !important;">
         
         graph TD
-    Start[Start]
-    Initialization[Initialization]
-    DataCollection[Data Collection]
-    ReplayBuffer[/Replay Buffer / Experience Storage/]
-    NetworkUpdate[Policy & Value Network Update]
-    ConvergenceCheck{Convergence Check?}
-    End[End Training]
-
-    Start --> Initialization
-    Initialization --> DataCollection
-    DataCollection -- Store Experiences --> ReplayBuffer
-    DataCollection -- Process Collected Data --> NetworkUpdate
-    NetworkUpdate --> ConvergenceCheck
-    ConvergenceCheck -- Yes Terminate --> End
-    ConvergenceCheck -- No Continue Training --> DataCollection
+N1[Basic Electronics<br>Ohm’s Law, KVL/KCL, passive components, transistors]
+N2[Programming Fundamentals<br>C/C++ syntax, data structures, basic Assembly]
+N3[Digital Logic Design<br>logic gates, multiplexers, flip-flops, state machines]
+N4[Microcontroller MCU Fundamentals]
+N5[MCU Architecture<br>registers, memory mapping, Harvard vs. Von Neumann]
+N6[Basic Peripherals<br>GPIOs, Timers, PWM, ISRs]
+N7[Basic Communication Protocols<br>UART, SPI, I2C]
+N8[Hardware Tools<br>Multimeters, Oscilloscopes, Logic Analyzers, JTAG/SWD]
+N9{Are you building a complex, multi-threaded application?}
+N10[Bare-Metal State Machine Design]
+N11[Intermediate Integration & RTOS]
+N12[Advanced C for Embedded Systems<br>volatile keyword, pointer arithmetic, bit manipulation, linker scripts]
+N13[Real-Time Operating Systems RTOS<br>task scheduling, context switching, mutexes, semaphores, queues, preventing race conditions]
+N14[Schematic Capture & PCB Layout<br>Altium or KiCad, signal integrity]
+N15[Interfacing with Analog Sensors & Actuators<br>ADC/DAC]
+N16[System Integration & Low-Power Design<br>dynamic voltage scaling, sleep modes, power profiling]
+N17[Advanced Connectivity<br>CAN bus, USB, Ethernet, BLE, Wi-Fi, Zigbee]
+N18[Embedded Linux & High-Performance Systems<br>microprocessors, Bootloaders U-Boot, Kernel configuration, custom Device Drivers, Yocto/Buildroot]
+N19[System Architecture & Design Patterns<br>hardware-software co-design, modular firmware architecture, API design]
+N20[Safety-Critical Systems & Standards<br>MISRA C, ISO 26262, IEC 62304]
+N21[Testing & Verification<br>Unit testing, Static Analysis, Hardware-in-the-Loop testing]
+N22[Embedded Security<br>Secure Boot, Hardware Security Modules, cryptography, secure Over-The-Air firmware updates]
+N23[Engineering Leadership<br>technical mentorship, system-level trade-off analysis, lifecycle management]
+N24[Senior Embedded Systems Engineer]
+N1 --> N3
+N2 --> N3
+N3 ==> N4
+N4 --> N5
+N4 --> N6
+N4 --> N7
+N4 --> N8
+N5 --> N9
+N6 --> N9
+N7 --> N9
+N8 --> N9
+N9 -- No --> N10
+N9 -- Yes --> N11
+N10 --> N11
+N11 --> N12
+N11 --> N14
+N12 --> N13
+N14 --> N15
+N13 --> N16
+N15 --> N16
+N16 --> N17
+N16 --> N18
+N17 --> N19
+N17 --> N20
+N17 --> N22
+N17 --> N23
+N18 --> N19
+N18 --> N20
+N18 --> N22
+N18 --> N23
+N20 --> N21
+N19 --> N24
+N20 --> N24
+N21 --> N24
+N22 --> N24
+N23 --> N24
         
     </div>
     <!-- END OF CHANGE -->

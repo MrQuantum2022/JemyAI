@@ -3,6 +3,13 @@
 .env
 .env.*
 !.env.example
+.envrc
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*.json
+service-account*.json
 
 # Personal runtime data — auto-created on first run, never commit contents
 chat_history/*
@@ -11,6 +18,8 @@ summaries/*
 !summaries/.gitkeep
 library/*
 !library/.gitkeep
+sandbox_workspace/*
+!sandbox_workspace/.gitkeep
 
 # Blender session artifacts — large binaries, regenerated at runtime
 output/*.blend
@@ -29,6 +38,11 @@ __pycache__/
 *.pyo
 *.pyd
 .Python
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+*.log
 venv/
 .venv/
 env/

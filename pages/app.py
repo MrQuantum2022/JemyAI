@@ -9,7 +9,10 @@ from tools import (
     create_vector_store, get_text_from_file, get_description_from_image, 
     get_text_chunks, get_docs_from_csv, update_mermaid_file,get_prompt_manager_chain,
     get_diagrammer_chain ,get_list_files_tool,
-    get_read_file_tool,get_create_folder_tool ,get_create_file_tool
+    get_read_file_tool,get_create_folder_tool ,get_create_file_tool,
+    get_list_sandbox_files_tool, get_read_sandbox_file_tool,
+    get_write_sandbox_file_tool, get_run_sandbox_python_tool,
+    get_install_sandbox_python_packages_tool,
 )
 from database import append_message_to_history, save_summary
 from summarizer import summarize_conversation
@@ -23,6 +26,10 @@ setup_library()
 st.set_page_config(page_title="Jemy", layout="wide")
 VISUALIZER_URL = "http://127.0.0.1:5500/landingPage/mermaid.html"
 SUMMARIZATION_THRESHOLD = 50
+MODEL_OPTIONS = {
+    "Gemini 3.5 Flash": "gemini",
+    "Groq · GPT-OSS 120B": "groq",
+}
 
 # Initialize session state
 if "view" not in st.session_state: st.session_state.view = "chat"
@@ -31,6 +38,8 @@ if "memory" not in st.session_state: st.session_state.memory = get_memory()
 if "agent_executor" not in st.session_state: st.session_state.agent_executor = None
 if "vector_store" not in st.session_state: st.session_state.vector_store = None
 if "is_diagram_ready" not in st.session_state: st.session_state.is_diagram_ready = False
+if "selected_model" not in st.session_state: st.session_state.selected_model = "Gemini 3.5 Flash"
+if "active_model" not in st.session_state: st.session_state.active_model = None
 # --- API KEY HANDLING ---
 try:
     GEMINI_API_KEY = st.secrets["GEMINI_API_KEY"]
@@ -38,6 +47,7 @@ try:
 except (FileNotFoundError, KeyError):
     st.error("API Keys not found in .streamlit/secrets.toml", icon="🚨")
     st.stop()
+GROQ_API_KEY = st.secrets.get("GROQ_API_KEY", "")
 
 # --- AGENT AND SPECIALIST CHAIN CREATION ---
 def initialize_or_upgrade_agent():
@@ -48,11 +58,27 @@ def initialize_or_upgrade_agent():
         get_list_files_tool(),
         get_read_file_tool(),
         get_create_folder_tool(),
-        get_create_file_tool() 
+        get_create_file_tool(),
+        get_list_sandbox_files_tool(),
+        get_read_sandbox_file_tool(),
+        get_write_sandbox_file_tool(),
+        get_run_sandbox_python_tool(),
+        get_install_sandbox_python_packages_tool(),
     ]
     if st.session_state.vector_store:
         tools.append(get_document_qa_tool(GEMINI_API_KEY, st.session_state.vector_store))
-    st.session_state.agent_executor = create_agent_executor(GEMINI_API_KEY, tools)
+    selected_label = st.session_state.selected_model
+    selected_provider = MODEL_OPTIONS[selected_label]
+    if selected_provider == "groq" and not GROQ_API_KEY:
+        st.error("GROQ_API_KEY is missing from .streamlit/secrets.toml.", icon="🚨")
+        st.stop()
+    st.session_state.agent_executor = create_agent_executor(
+        GEMINI_API_KEY,
+        tools,
+        provider=selected_provider,
+        groq_api_key=GROQ_API_KEY,
+    )
+    st.session_state.active_model = selected_label
 
 if st.session_state.agent_executor is None:
     initialize_or_upgrade_agent()
@@ -125,7 +151,18 @@ with st.sidebar:
 # --- MAIN CHAT INTERFACE ---
 load_messages_from_history()
 
-if user_question := st.chat_input("Ask a question..."):
+with st.form("chat_composer", clear_on_submit=True, border=False):
+    model_column, prompt_column, send_column = st.columns([1.8, 5, 0.9])
+    with model_column:
+        st.selectbox("Model", options=list(MODEL_OPTIONS), key="selected_model", label_visibility="collapsed")
+    with prompt_column:
+        user_question = st.text_input("Ask Jemy", placeholder="Ask a question...", label_visibility="collapsed")
+    with send_column:
+        send_prompt = st.form_submit_button("Send", use_container_width=True)
+
+if send_prompt and user_question.strip():
+    if st.session_state.active_model != st.session_state.selected_model:
+        initialize_or_upgrade_agent()
     with st.chat_message("human"):
         st.markdown(user_question)
         

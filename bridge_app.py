@@ -28,7 +28,7 @@ def generate_blender_script(user_request, chat_history):
     Generates a bpy script based on the user's request, chat history,
     and whether a session file already exists.
     """
-    llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", google_api_key=st.secrets["GEMINI_API_KEY"])
+    llm = ChatGoogleGenerativeAI(model="gemini-3.5-flash", google_api_key=st.secrets["GEMINI_API_KEY"])
 
     # --- THIS IS THE KEY CHANGE: PROMPTS ARE SIMPLIFIED ---
     if not st.session_state.session_active:

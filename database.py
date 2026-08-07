@@ -1,5 +1,6 @@
 import os
 import json
+import hashlib
 from datetime import datetime
 # --- THIS IS THE NEW, CRITICAL IMPORT ---
 from langchain_core.messages import message_to_dict
@@ -48,6 +49,23 @@ def get_all_summaries():
                 with open(os.path.join(SUMMARIES_DIR, filename), "r") as f:
                     summaries.append(f.read())
     return summaries
+
+
+def get_summary_records():
+    """Return stable identifiers, content, and digests for saved summaries."""
+    records = []
+    if os.path.exists(SUMMARIES_DIR):
+        for filename in sorted(os.listdir(SUMMARIES_DIR)):
+            if filename.endswith(".txt"):
+                path = os.path.join(SUMMARIES_DIR, filename)
+                with open(path, "r", encoding="utf-8", errors="replace") as file:
+                    content = file.read()
+                records.append({
+                    "filename": filename,
+                    "content": content,
+                    "digest": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+                })
+    return records
 
 def save_summary(summary_content, episode_date_str):
     """Saves a summary to a text file."""
